@@ -26,6 +26,8 @@ const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 // Config controls throttling and caching. Zero values get defaults.
 type Config struct {
 	CacheDir        string
+	BaseURL         string        // default https://ev-database.org (tests use a fake)
+	WaybackURL      string        // default https://web.archive.org
 	MinInterval     time.Duration // between any two requests, across processes
 	IndexTTL        time.Duration
 	CarTTL          time.Duration
@@ -102,7 +104,13 @@ func NewClient(cfg Config) (*Client, error) {
 	if err := os.MkdirAll(filepath.Join(cfg.CacheDir, "car"), 0o700); err != nil {
 		return nil, err
 	}
-	return &Client{cfg: cfg, sleep: sleepCtx, base: BaseURL, wayback: WaybackBase}, nil
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = BaseURL
+	}
+	if cfg.WaybackURL == "" {
+		cfg.WaybackURL = WaybackBase
+	}
+	return &Client{cfg: cfg, sleep: sleepCtx, base: cfg.BaseURL, wayback: cfg.WaybackURL}, nil
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
