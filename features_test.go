@@ -97,6 +97,13 @@ func (w *world) connect(ctx context.Context) error {
 	return err
 }
 
+func (w *world) serverVersion(want string) error {
+	if got := w.session.InitializeResult().ServerInfo.Version; got != want {
+		return fmt.Errorf("server version = %q, want %q", got, want)
+	}
+	return nil
+}
+
 func (w *world) siteServes() error { return nil }
 func (w *world) siteBlocks() error { w.blocked = true; return nil }
 func (w *world) archiveHas() error { w.archived = true; return nil }
@@ -225,6 +232,8 @@ func initScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the EV Database site blocks every request$`, w.siteBlocks)
 	sc.Step(`^the Wayback Machine has archived copies$`, w.archiveHas)
 	sc.Step(`^I list the tools$`, w.listTools)
+	sc.Step(`^I connect to the server$`, w.connect)
+	sc.Step(`^the server reports version "([^"]*)"$`, w.serverVersion)
 	sc.Step(`^the tools are "([^"]*)"$`, w.toolsAre)
 	sc.Step(`^every tool is marked read-only$`, w.allReadOnly)
 	sc.Step(`^I call "([^"]*)" with (\{.*\})$`, w.call)
