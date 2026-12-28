@@ -36,9 +36,21 @@ Do not script bulk downloads against ev-database.org or the Wayback Machine.
 
 ## Releases
 
-See [Releasing](#releasing) below.
+Versions follow [Semantic Versioning](https://semver.org). To release:
 
-### Releasing
+1. Make sure `main` is green and every issue for the release is closed.
+2. Tag the commit on `main` and push the tag:
 
-Releases are cut from `main` by pushing a semantic version tag. The release
-workflow is described in the README once it exists.
+   ```bash
+   git switch main && git pull
+   git tag -a v1.2.3 -m v1.2.3
+   git push origin v1.2.3
+   ```
+
+3. The `release` workflow runs gofmt, vet and the 100% coverage gate, builds
+   `evdb-mcp` for darwin/linux × amd64/arm64 with the version injected
+   (`-X main.version=1.2.3`, reported in the MCP `initialize` response), writes
+   `checksums.txt` and publishes a GitHub release with generated notes.
+
+Pull requests that change `.github/workflows/release.yml` run the same build
+as a dry run, without publishing.

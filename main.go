@@ -17,7 +17,8 @@ import (
 	"github.com/gjoris/evdb-mcp/internal/evdb"
 )
 
-const version = "0.1.0"
+// version is set by release builds: -ldflags "-X main.version=1.2.3".
+var version = "dev"
 
 // fatal is log.Fatal, replaceable in tests.
 var fatal = log.Fatal
