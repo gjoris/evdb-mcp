@@ -49,6 +49,9 @@ backoff. Results then carry `source: "wayback"` and `wayback_snapshot`
 live site takes over again soon after a block is lifted; until then the copy is
 served as `stale`.
 
+The model index (home page) falls back the same way, so `find_model` keeps
+working; its result reports `index_source` (and `index_wayback_snapshot`).
+
 This happens only on demand, one page per uncached model that is actually
 requested; there is no bulk download.
 

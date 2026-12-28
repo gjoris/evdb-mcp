@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,9 +38,11 @@ func (c *Client) metaPath(id int) string {
 	return filepath.Join(c.cfg.CacheDir, "car", strconv.Itoa(id)+".meta.json")
 }
 
-func (c *Client) readMeta(id int) Meta {
+func (c *Client) readMeta(id int) Meta { return readMetaFile(c.metaPath(id)) }
+
+func readMetaFile(path string) Meta {
 	m := Meta{Source: "ev-database.org"}
-	if b, err := os.ReadFile(c.metaPath(id)); err == nil {
+	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &m)
 	}
 	return m
@@ -141,6 +144,28 @@ func (c *Client) waybackCar(ctx context.Context, id int, slug string) ([]byte, M
 	}
 	_ = os.WriteFile(path+".slug", []byte(slug), 0o600)
 	c.writeMeta(id, m)
+	return body, m, nil
+}
+
+// waybackIndex fetches the newest archived copy of the home page (the model
+// index) on demand and caches it at path.
+func (c *Client) waybackIndex(ctx context.Context, path string) ([]byte, Meta, error) {
+	body, final, err := c.waybackGet(ctx, c.wayback+"/web/2id_/"+BaseURL+"/")
+	if err != nil {
+		return nil, Meta{}, err
+	}
+	if len(ParseIndex(string(body))) == 0 {
+		return nil, Meta{}, errors.New("wayback copy of the index contains no models")
+	}
+	m := Meta{Source: "wayback", URL: final}
+	if mm := reWaybackTS.FindStringSubmatch(final); mm != nil {
+		m.Snapshot = mm[1]
+	}
+	if err := writeAtomic(path, body); err != nil {
+		return nil, Meta{}, err
+	}
+	b, _ := json.Marshal(m)
+	_ = os.WriteFile(path+".meta.json", b, 0o600)
 	return body, m, nil
 }
 

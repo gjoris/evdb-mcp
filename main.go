@@ -62,7 +62,9 @@ type findIn struct {
 	Limit int    `json:"limit,omitempty" jsonschema:"max results (default 10, max 50)"`
 }
 type findOut struct {
-	Results []evdb.Hit `json:"results"`
+	Results       []evdb.Hit `json:"results"`
+	IndexSource   string     `json:"index_source"`
+	IndexSnapshot string     `json:"index_wayback_snapshot,omitempty"`
 }
 
 type specsIn struct {
@@ -115,7 +117,8 @@ func newServer(c *evdb.Client) *mcp.Server {
 		if hits == nil {
 			hits = []evdb.Hit{}
 		}
-		return nil, &findOut{Results: hits}, nil
+		src := c.IndexSource()
+		return nil, &findOut{Results: hits, IndexSource: src.Source, IndexSnapshot: src.Snapshot}, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{

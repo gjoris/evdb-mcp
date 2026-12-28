@@ -63,6 +63,7 @@ type Client struct {
 	mu        sync.Mutex
 	index     []IndexEntry
 	indexTime time.Time
+	indexMeta Meta
 	base      string
 	wayback   string
 	sleep     func(context.Context, time.Duration) error
@@ -287,7 +288,24 @@ func (c *Client) Index(ctx context.Context) ([]IndexEntry, error) {
 	if c.index != nil && time.Since(c.indexTime) < c.cfg.IndexTTL {
 		return c.index, nil
 	}
-	body, mtime, _, _, err := c.cached(ctx, filepath.Join(c.cfg.CacheDir, "index.html"), c.base+"/", c.cfg.IndexTTL)
+	path := filepath.Join(c.cfg.CacheDir, "index.html")
+	meta := readMetaFile(path + ".meta.json")
+	ttl := c.cfg.IndexTTL
+	if meta.Source == "wayback" {
+		ttl = min(ttl, waybackTTL)
+	}
+	body, mtime, _, live, err := c.cached(ctx, path, c.base+"/", ttl)
+	if live {
+		meta = Meta{Source: "ev-database.org"}
+		_ = os.Remove(path + ".meta.json")
+	}
+	if body == nil && !errors.Is(err, errNotFound) && !c.cfg.NoWayback && !c.cfg.Offline {
+		wb, wm, werr := c.waybackIndex(ctx, path)
+		if werr != nil {
+			return nil, fmt.Errorf("loading model index: %w; Wayback fallback failed too: %v", err, werr)
+		}
+		body, meta, mtime = wb, wm, time.Now()
+	}
 	if body == nil {
 		return nil, fmt.Errorf("loading model index: %w", err)
 	}
@@ -295,8 +313,15 @@ func (c *Client) Index(ctx context.Context) ([]IndexEntry, error) {
 	if len(idx) == 0 {
 		return nil, errors.New("model index page contains no models (layout changed or error page)")
 	}
-	c.index, c.indexTime = idx, mtime
+	c.index, c.indexTime, c.indexMeta = idx, mtime, meta
 	return idx, nil
+}
+
+// IndexSource tells where the last loaded index came from.
+func (c *Client) IndexSource() Meta {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.indexMeta
 }
 
 var reRef = regexp.MustCompile(`^(?:https?://(?:www\.)?ev-database\.(?:org|uk|nl|de)(?:/[a-z]{2})?)?/?(?:car/)?(\d+)(?:/([A-Za-z0-9_\-.%]+))?/?$`)
