@@ -23,6 +23,10 @@ claude mcp add --scope user evdb -- ~/go/bin/evdb-mcp
 
 From a checkout: `go install .`
 
+Or download a binary for macOS/Linux from the
+[releases](https://github.com/gjoris/evdb-mcp/releases) and check it against
+`checksums.txt`.
+
 ## Rate limiting and cache
 
 EV Database blocks clients quickly (HTTP 429 "Request blocked, anomalies detected"
