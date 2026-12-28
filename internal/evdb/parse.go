@@ -234,13 +234,11 @@ func ParseSpecs(page string, id int, slug string) (*Specs, error) {
 			s.Name = strings.TrimSuffix(title, " - EV Database")
 		}
 	}
-	if o := reOutdated.FindStringSubmatch(page); o != nil || strings.Contains(page, "no longer for sale") {
+	if o := reOutdated.FindStringSubmatch(page); o != nil {
 		s.NoLongerForSale = true
-		if o != nil {
-			if sm := reSuccessor.FindStringSubmatch(o[1]); sm != nil {
-				if sid, err := strconv.Atoi(sm[1]); err == nil {
-					s.Successor = &Successor{ID: sid, Title: clean(sm[3]), URL: carURL(sid, sm[2])}
-				}
+		if sm := reSuccessor.FindStringSubmatch(o[1]); sm != nil {
+			if sid, err := strconv.Atoi(sm[1]); err == nil {
+				s.Successor = &Successor{ID: sid, Title: clean(sm[3]), URL: carURL(sid, sm[2])}
 			}
 		}
 	}
