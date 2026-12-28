@@ -333,3 +333,21 @@ func TestGunzipMaybe(t *testing.T) {
 		t.Error("broken gzip should be returned as-is")
 	}
 }
+
+// @issue-3: only the outdated notification marks a car as no longer for sale.
+func TestNoLongerForSaleOnlyFromNotification(t *testing.T) {
+	page := read(t, "car_1718.html")
+	i := strings.Index(page, `<div class="outdated-notification">`)
+	j := strings.Index(page, `<section class="data-table-container"`)
+	if i < 0 || j < i {
+		t.Fatal("fixture layout changed")
+	}
+	current := page[:i] + `<p>Older versions: this electric vehicle is no longer for sale in some markets.</p>` + page[j:]
+	s, err := ParseSpecs(current, 1718, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.NoLongerForSale || s.Successor != nil {
+		t.Errorf("phrase outside the notification flagged the car: %v %+v", s.NoLongerForSale, s.Successor)
+	}
+}
