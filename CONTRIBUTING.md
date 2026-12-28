@@ -24,7 +24,7 @@ Semantic, atomic, one line: `type: summary` with type one of `feat`, `fix`,
 ```bash
 gofmt -l .          # must print nothing
 go vet ./...
-go test -race -cover ./...
+scripts/coverage.sh  # all tests incl. BDD scenarios, fails below 100%
 ```
 
 Tests never touch the network: they use fixtures in `internal/evdb/testdata`
