@@ -351,3 +351,59 @@ func TestNoLongerForSaleOnlyFromNotification(t *testing.T) {
 		t.Errorf("phrase outside the notification flagged the car: %v %+v", s.NoLongerForSale, s.Successor)
 	}
 }
+
+// @issue-4: the cooldown doubles while the block persists, capped at 24 h,
+// and resets after the first successful request.
+func TestBlockCooldownEscalates(t *testing.T) {
+	page := read(t, "car_1106.html")
+	block := true
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if block {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(page))
+	})
+	c.cfg.NoWayback = true
+	ctx := context.Background()
+	expire := func() {
+		st := c.readState()
+		st.BlockedUntil = time.Now().Add(-time.Second)
+		c.writeState(st)
+	}
+	cooldown := func() time.Duration {
+		t.Helper()
+		_, err := c.Specs(ctx, "1106/Nissan-LEAF-40-kWh", false)
+		var be *BlockedError
+		if !errors.As(err, &be) {
+			t.Fatalf("want BlockedError, got %v", err)
+		}
+		return time.Until(be.Until).Round(time.Minute)
+	}
+	for _, want := range []time.Duration{30 * time.Minute, time.Hour, 2 * time.Hour} {
+		if got := cooldown(); got != want {
+			t.Errorf("cooldown = %v, want %v", got, want)
+		}
+		expire()
+	}
+	st := c.readState()
+	st.BlockLevel = 20
+	c.writeState(st)
+	if got := cooldown(); got != 24*time.Hour {
+		t.Errorf("capped cooldown = %v, want 24h", got)
+	}
+	expire()
+
+	block = false
+	if _, err := c.Specs(ctx, "1106/Nissan-LEAF-40-kWh", false); err != nil {
+		t.Fatal(err)
+	}
+	if st := c.readState(); st.BlockLevel != 0 || !st.BlockedUntil.IsZero() {
+		t.Errorf("state not reset after success: %+v", st)
+	}
+	block = true
+	_ = os.Remove(c.cfg.CacheDir + "/car/1106.html")
+	if got := cooldown(); got != 30*time.Minute {
+		t.Errorf("cooldown after reset = %v, want 30m", got)
+	}
+}
