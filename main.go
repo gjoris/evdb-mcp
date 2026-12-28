@@ -19,38 +19,54 @@ import (
 
 const version = "0.1.0"
 
-func envDuration(name string, def time.Duration) time.Duration {
-	if v := os.Getenv(name); v != "" {
+// fatal is log.Fatal, replaceable in tests.
+var fatal = log.Fatal
+
+func main() {
+	log.SetOutput(os.Stderr)
+	log.SetPrefix("evdb-mcp: ")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Getenv, &mcp.StdioTransport{}); err != nil {
+		fatal(err)
+	}
+}
+
+// run serves MCP on t until the client disconnects or ctx is cancelled.
+func run(ctx context.Context, getenv func(string) string, t mcp.Transport) error {
+	client, err := evdb.NewClient(config(getenv))
+	if err != nil {
+		return err
+	}
+	if err := newServer(client).Run(ctx, t); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
+// config reads the EVDB_* environment variables.
+func config(getenv func(string) string) evdb.Config {
+	cfg := evdb.Config{
+		CacheDir:      getenv("EVDB_CACHE_DIR"),
+		MinInterval:   envDuration(getenv, "EVDB_MIN_INTERVAL", 3*time.Second),
+		BlockCooldown: envDuration(getenv, "EVDB_BLOCK_COOLDOWN", 30*time.Minute),
+		Offline:       getenv("EVDB_OFFLINE") == "1",
+		NoWayback:     getenv("EVDB_NO_WAYBACK") == "1",
+	}
+	if cfg.MinInterval < 3*time.Second {
+		cfg.MinInterval = 3 * time.Second // hard floor, the site blocks fast
+	}
+	return cfg
+}
+
+func envDuration(getenv func(string) string, name string, def time.Duration) time.Duration {
+	if v := getenv(name); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
 			return d
 		}
 		log.Printf("ignoring invalid %s=%q", name, v)
 	}
 	return def
-}
-
-func main() {
-	log.SetOutput(os.Stderr)
-	log.SetPrefix("evdb-mcp: ")
-	cfg := evdb.Config{
-		CacheDir:      os.Getenv("EVDB_CACHE_DIR"),
-		MinInterval:   envDuration("EVDB_MIN_INTERVAL", 3*time.Second),
-		BlockCooldown: envDuration("EVDB_BLOCK_COOLDOWN", 30*time.Minute),
-		Offline:       os.Getenv("EVDB_OFFLINE") == "1",
-		NoWayback:     os.Getenv("EVDB_NO_WAYBACK") == "1",
-	}
-	if cfg.MinInterval < 3*time.Second {
-		cfg.MinInterval = 3 * time.Second // hard floor, the site blocks fast
-	}
-	client, err := evdb.NewClient(cfg)
-	if err != nil {
-		log.Fatal(err)
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := newServer(client).Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
-		log.Fatal(err)
-	}
 }
 
 var readOnly = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(true)}

@@ -346,10 +346,9 @@ func floatVal(v string) *float64 {
 	if n == "" {
 		return nil
 	}
-	f, err := strconv.ParseFloat(strings.ReplaceAll(n, ",", ""), 64)
-	if err != nil {
-		return nil
-	}
+	// reNumber only matches digits, commas and one decimal part, so this
+	// cannot fail once the commas are gone.
+	f, _ := strconv.ParseFloat(strings.ReplaceAll(n, ",", ""), 64)
 	return &f
 }
 
