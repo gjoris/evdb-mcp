@@ -1,4 +1,4 @@
-module evdb-mcp
+module github.com/gjoris/evdb-mcp
 
 go 1.26
 

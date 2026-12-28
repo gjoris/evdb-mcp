@@ -14,7 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"evdb-mcp/internal/evdb"
+	"github.com/gjoris/evdb-mcp/internal/evdb"
 )
 
 const version = "0.1.0"
