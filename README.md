@@ -17,9 +17,11 @@ heat pump per model, including discontinued model years.
 ## Install
 
 ```bash
-go install .            # -> ~/go/bin/evdb-mcp
+go install github.com/gjoris/evdb-mcp@latest   # -> ~/go/bin/evdb-mcp
 claude mcp add --scope user evdb -- ~/go/bin/evdb-mcp
 ```
+
+From a checkout: `go install .`
 
 ## Rate limiting and cache
 
