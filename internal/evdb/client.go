@@ -25,15 +25,17 @@ const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 
 // Config controls throttling and caching. Zero values get defaults.
 type Config struct {
-	CacheDir      string
-	MinInterval   time.Duration // between any two requests, across processes
-	IndexTTL      time.Duration
-	CarTTL        time.Duration
-	MaxRetries    int           // extra attempts after a 429
-	BackoffBase   time.Duration // first 429 backoff, doubled each retry
-	BlockCooldown time.Duration // no requests at all after repeated 429s
-	Offline       bool          // never hit the network, cache only
-	HTTP          *http.Client
+	CacheDir        string
+	MinInterval     time.Duration // between any two requests, across processes
+	IndexTTL        time.Duration
+	CarTTL          time.Duration
+	MaxRetries      int           // extra attempts after a 429
+	BackoffBase     time.Duration // first 429 backoff, doubled each retry
+	BlockCooldown   time.Duration // no requests at all after repeated 429s
+	Offline         bool          // never hit the network, cache only
+	NoWayback       bool          // do not fall back to the Wayback Machine
+	WaybackInterval time.Duration // between Wayback requests (default 4s)
+	HTTP            *http.Client
 }
 
 // BlockedError is returned when the site rate-limits or blocks us.
@@ -60,6 +62,7 @@ type Client struct {
 	index     []IndexEntry
 	indexTime time.Time
 	base      string
+	wayback   string
 	sleep     func(context.Context, time.Duration) error
 }
 
@@ -90,13 +93,16 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.BlockCooldown == 0 {
 		cfg.BlockCooldown = 30 * time.Minute
 	}
+	if cfg.WaybackInterval == 0 {
+		cfg.WaybackInterval = 4 * time.Second
+	}
 	if cfg.HTTP == nil {
 		cfg.HTTP = &http.Client{Timeout: 45 * time.Second}
 	}
 	if err := os.MkdirAll(filepath.Join(cfg.CacheDir, "car"), 0o700); err != nil {
 		return nil, err
 	}
-	return &Client{cfg: cfg, sleep: sleepCtx, base: BaseURL}, nil
+	return &Client{cfg: cfg, sleep: sleepCtx, base: BaseURL, wayback: WaybackBase}, nil
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -138,8 +144,10 @@ func (c *Client) writeState(st state) {
 }
 
 // lock takes an exclusive flock so several server processes share one throttle.
-func (c *Client) lock() (func(), error) {
-	f, err := os.OpenFile(filepath.Join(c.cfg.CacheDir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+func (c *Client) lock() (func(), error) { return c.lockFile("lock") }
+
+func (c *Client) lockFile(name string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(c.cfg.CacheDir, name), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -223,11 +231,11 @@ func (c *Client) get(ctx context.Context, url string) ([]byte, int, error) {
 
 // cached returns a cached file, its age and whether it is fresh, or fetches it.
 // On a fetch failure a stale copy is returned with stale=true.
-func (c *Client) cached(ctx context.Context, path, url string, ttl time.Duration) (body []byte, mtime time.Time, stale bool, err error) {
+func (c *Client) cached(ctx context.Context, path, url string, ttl time.Duration) (body []byte, mtime time.Time, stale, live bool, err error) {
 	fi, statErr := os.Stat(path)
 	if statErr == nil && time.Since(fi.ModTime()) < ttl {
 		b, err := os.ReadFile(path)
-		return b, fi.ModTime(), false, err
+		return b, fi.ModTime(), false, false, err
 	}
 	body, err = c.fetch(ctx, url)
 	if err == nil {
@@ -235,15 +243,15 @@ func (c *Client) cached(ctx context.Context, path, url string, ttl time.Duration
 		if werr := os.WriteFile(tmp, body, 0o600); werr == nil {
 			_ = os.Rename(tmp, path)
 		}
-		return body, time.Now(), false, nil
+		return body, time.Now(), false, true, nil
 	}
 	if statErr == nil && !errors.Is(err, errNotFound) {
 		b, rerr := os.ReadFile(path)
 		if rerr == nil {
-			return b, fi.ModTime(), true, err
+			return b, fi.ModTime(), true, false, err
 		}
 	}
-	return nil, time.Time{}, false, err
+	return nil, time.Time{}, false, false, err
 }
 
 // Index returns all models, loading the cached overview page if possible.
@@ -253,7 +261,7 @@ func (c *Client) Index(ctx context.Context) ([]IndexEntry, error) {
 	if c.index != nil && time.Since(c.indexTime) < c.cfg.IndexTTL {
 		return c.index, nil
 	}
-	body, mtime, _, err := c.cached(ctx, filepath.Join(c.cfg.CacheDir, "index.html"), c.base+"/", c.cfg.IndexTTL)
+	body, mtime, _, _, err := c.cached(ctx, filepath.Join(c.cfg.CacheDir, "index.html"), c.base+"/", c.cfg.IndexTTL)
 	if body == nil {
 		return nil, fmt.Errorf("loading model index: %w", err)
 	}
@@ -305,14 +313,34 @@ func (c *Client) Specs(ctx context.Context, ref string, raw bool) (*Specs, error
 			}
 		}
 	}
-	body, mtime, stale, ferr := c.cached(ctx, path, c.base+"/car/"+strconv.Itoa(id)+"/"+slug, c.cfg.CarTTL)
+	meta := c.readMeta(id)
+	ttl := c.cfg.CarTTL
+	if meta.Source == "wayback" {
+		ttl = min(ttl, waybackTTL)
+	}
+	body, mtime, stale, live, ferr := c.cached(ctx, path, c.base+"/car/"+strconv.Itoa(id)+"/"+slug, ttl)
+	note := ""
+	if live {
+		meta = Meta{Source: "ev-database.org"}
+		_ = os.Remove(c.metaPath(id))
+	}
+	if body == nil && ferr != nil && !errors.Is(ferr, errNotFound) && !c.cfg.NoWayback && !c.cfg.Offline {
+		wb, wm, werr := c.waybackCar(ctx, id, slug, "")
+		if werr != nil {
+			return nil, fmt.Errorf("%w; Wayback fallback failed too: %v", ferr, werr)
+		}
+		body, meta, mtime = wb, wm, time.Now()
+		note = "live site unavailable (" + ferr.Error() + "); served from Wayback Machine"
+	}
 	if body == nil {
 		if errors.Is(ferr, errNotFound) {
 			return nil, fmt.Errorf("car %d/%s not found on EV Database (HTTP 404)", id, slug)
 		}
 		return nil, ferr
 	}
-	_ = os.WriteFile(path+".slug", []byte(slug), 0o600)
+	if meta.Source != "wayback" {
+		_ = os.WriteFile(path+".slug", []byte(slug), 0o600)
+	}
 	s, err := ParseSpecs(string(body), id, slug)
 	if err != nil {
 		if !stale {
@@ -324,6 +352,7 @@ func (c *Client) Specs(ctx context.Context, ref string, raw bool) (*Specs, error
 		s.Raw = nil
 	}
 	s.FetchedAt = mtime.UTC().Format(time.RFC3339)
+	s.Source, s.WaybackSnapshot, s.SourceNote = meta.Source, meta.Snapshot, note
 	if stale {
 		s.Stale = true
 		s.StaleNote = "served from expired cache: " + ferr.Error()

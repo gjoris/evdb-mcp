@@ -1,8 +1,11 @@
 package evdb
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -161,6 +164,7 @@ func newTestClient(t *testing.T, h http.HandlerFunc) (*Client, *[]time.Duration)
 	var sleeps []time.Duration
 	c.sleep = func(_ context.Context, d time.Duration) error { sleeps = append(sleeps, d); return nil }
 	c.base = srv.URL
+	c.wayback = srv.URL
 	return c, &sleeps
 }
 
@@ -208,6 +212,7 @@ func TestBackoffThenBlockedThenStale(t *testing.T) {
 	}
 
 	// During cooldown no request is made at all; unknown page fails fast.
+	c.cfg.NoWayback = true
 	before := calls.Load()
 	_, err = c.Specs(ctx, "9999/Some-Car", false)
 	var be *BlockedError
@@ -276,5 +281,106 @@ func TestIndexViaClient(t *testing.T) {
 	}
 	if len(s.Raw) < 50 || s.FetchedAt == "" {
 		t.Errorf("raw rows = %d, fetched_at = %q", len(s.Raw), s.FetchedAt)
+	}
+}
+
+func gz(t *testing.T, b string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	_, _ = w.Write([]byte(b))
+	_ = w.Close()
+	return buf.Bytes()
+}
+
+func TestWaybackFallbackWhenBlocked(t *testing.T) {
+	page := read(t, "car_1718.html")
+	var waybackPath string
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/web/") {
+			if !strings.Contains(r.URL.Path, "20261031024049") {
+				http.Redirect(w, r, "/web/20261031024049id_/https://ev-database.org"+r.URL.Path[strings.Index(r.URL.Path, "/car/"):], http.StatusFound)
+				return
+			}
+			waybackPath = r.URL.Path
+			_, _ = w.Write(gz(t, page)) // raw captures can arrive still gzipped
+			return
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	s, err := c.Specs(context.Background(), "1718/Hyundai-IONIQ-6-Long-Range-2WD", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Source != "wayback" || s.WaybackSnapshot != "20261031024049" || !strings.Contains(s.SourceNote, "429") {
+		t.Errorf("source = %q %q %q", s.Source, s.WaybackSnapshot, s.SourceNote)
+	}
+	if !strings.HasPrefix(waybackPath, "/web/20261031024049id_/https:") || !strings.Contains(waybackPath, "ev-database.org/car/1718/") {
+		t.Errorf("wayback path = %q", waybackPath)
+	}
+	eqInt(t, "wltp", s.WLTPRangeKm, 614)
+	// Second call comes from cache, still marked as wayback.
+	s2, err := c.Specs(context.Background(), "1718", false)
+	if err != nil || s2.Source != "wayback" || s2.SourceNote != "" {
+		t.Errorf("cached wayback = %+v, %v", s2, err)
+	}
+}
+
+func TestPrefill(t *testing.T) {
+	idx := read(t, "index_sample.html")
+	car1718, leaf := read(t, "car_1718.html"), read(t, "car_1106.html")
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/":
+			_, _ = w.Write([]byte(idx))
+		case r.URL.Path == "/cdx/search/cdx":
+			_, _ = fmt.Fprint(w, `[["original","timestamp"],
+				["https://ev-database.org/car/1718/Hyundai-IONIQ-6-Long-Range-2WD","20250101000000"],
+				["https://ev-database.org/car/1718/Hyundai-IONIQ-6-Long-Range-2WD","20261031024049"],
+				["https://ev-database.org/car/1106/Nissan-Leaf-old-slug","20260101000000"],
+				["https://ev-database.org/car/1910/Volvo-EX30-Single-Motor-ER","20260601000000"]]`)
+		case strings.HasPrefix(r.URL.Path, "/web/20261031024049id_/"):
+			_, _ = w.Write([]byte(car1718))
+		case strings.HasPrefix(r.URL.Path, "/web/20260101000000id_/") && strings.HasSuffix(r.URL.Path, "Nissan-Leaf-old-slug"):
+			_, _ = w.Write([]byte(leaf))
+		case strings.HasPrefix(r.URL.Path, "/web/"):
+			_, _ = w.Write([]byte("<html>archived error page</html>"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	var lines []string
+	res, err := c.Prefill(context.Background(), "2025", 0, func(i, n int, e IndexEntry, st string) {
+		lines = append(lines, fmt.Sprintf("%d %s", e.ID, st))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Fetched != 2 || res.Failed != 1 || res.Total != len(lines) || res.NoSnapshot != res.Total-3 {
+		t.Errorf("result = %+v\n%s", res, strings.Join(lines, "\n"))
+	}
+	// Offline now: prefilled pages are served from cache with their source.
+	c.cfg.Offline = true
+	s, err := c.Specs(context.Background(), "1106", false)
+	if err != nil || s.Source != "wayback" || s.WaybackSnapshot != "20260101000000" {
+		t.Fatalf("prefilled leaf = %+v, %v", s, err)
+	}
+	if b, _ := os.ReadFile(c.cfg.CacheDir + "/car/1106.html.slug"); string(b) != "Nissan-LEAF-40-kWh" {
+		t.Errorf("slug file = %q, want index slug", b)
+	}
+	// A second run skips what is cached.
+	c.cfg.Offline = false
+	res2, _ := c.Prefill(context.Background(), "2025", 0, func(int, int, IndexEntry, string) {})
+	if res2.Cached != 2 || res2.Fetched != 0 {
+		t.Errorf("second run = %+v", res2)
+	}
+}
+
+func TestGunzipMaybe(t *testing.T) {
+	if string(gunzipMaybe([]byte("plain"))) != "plain" || string(gunzipMaybe(gz(t, "zipped"))) != "zipped" {
+		t.Error("gunzipMaybe")
+	}
+	if b := gunzipMaybe([]byte{0x1f, 0x8b, 1}); len(b) != 3 {
+		t.Error("broken gzip should be returned as-is")
 	}
 }

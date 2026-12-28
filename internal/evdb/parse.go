@@ -174,9 +174,12 @@ type Specs struct {
 	Raw []Row `json:"raw,omitempty"`
 
 	// Cache metadata, filled in by the client.
-	FetchedAt string `json:"fetched_at,omitempty"`
-	Stale     bool   `json:"stale,omitempty"`
-	StaleNote string `json:"stale_note,omitempty"`
+	Source          string `json:"source,omitempty"`           // ev-database.org or wayback
+	WaybackSnapshot string `json:"wayback_snapshot,omitempty"` // YYYYMMDDhhmmss of the archived copy
+	SourceNote      string `json:"source_note,omitempty"`
+	FetchedAt       string `json:"fetched_at,omitempty"`
+	Stale           bool   `json:"stale,omitempty"`
+	StaleNote       string `json:"stale_note,omitempty"`
 }
 
 // Successor is the "a new model is available" link on outdated pages.
