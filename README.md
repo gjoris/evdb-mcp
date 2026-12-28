@@ -30,8 +30,11 @@ after ~20 fast requests; the block can last a long time).
 
 - At least 3 s between requests, enforced across all server processes through a
   `flock` on `~/.cache/evdb-mcp/lock` plus the last-request time in `state.json`.
-- On 429/403: retry after 5 s and 10 s; then a 30-minute cooldown during which
-  no request is sent at all and tools fail immediately with the block code.
+- On 429/403: retry after 5 s and 10 s; then a cooldown during which no
+  request is sent at all and tools fail immediately with the block code. The
+  cooldown starts at 30 minutes and doubles for every block confirmed right
+  after the previous one (1 h, 2 h, ... up to 24 h); the first successful
+  request resets it.
 - Raw HTML is cached on disk: car pages 30 days, index 7 days (~9 MB). If a
   refresh fails, the expired copy is returned with `stale: true`.
 - Error pages are never cached.
@@ -52,7 +55,7 @@ requested; there is no bulk download.
 Environment: `EVDB_NO_WAYBACK=1` (disable fallback), `EVDB_CACHE_DIR`, `EVDB_MIN_INTERVAL` (Go duration, floor 3s),
 `EVDB_BLOCK_COOLDOWN` (default `30m`), `EVDB_OFFLINE=1` (cache only).
 
-To lift the cooldown early, delete `blocked_until` from `~/.cache/evdb-mcp/state.json`.
+To lift the cooldown early, delete `blocked_until` and `block_level` from `~/.cache/evdb-mcp/state.json`.
 
 ## Fragile parts
 

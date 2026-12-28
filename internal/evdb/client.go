@@ -131,6 +131,19 @@ type state struct {
 	LastRequest  time.Time `json:"last_request"`
 	BlockedUntil time.Time `json:"blocked_until"`
 	BlockCode    string    `json:"block_code,omitempty"`
+	BlockLevel   int       `json:"block_level,omitempty"` // confirmed blocks in a row
+}
+
+// maxCooldown caps the escalating block cooldown.
+const maxCooldown = 24 * time.Hour
+
+// cooldown doubles per consecutive confirmed block, capped at maxCooldown.
+func (c *Client) cooldown(level int) time.Duration {
+	d := c.cfg.BlockCooldown
+	for i := 0; i < level && d < maxCooldown; i++ {
+		d *= 2
+	}
+	return min(d, maxCooldown)
 }
 
 func (c *Client) statePath() string { return filepath.Join(c.cfg.CacheDir, "state.json") }
@@ -201,12 +214,17 @@ func (c *Client) fetch(ctx context.Context, url string) ([]byte, error) {
 		}
 		switch {
 		case code == http.StatusOK:
+			if st.BlockLevel != 0 || !st.BlockedUntil.IsZero() {
+				st.BlockLevel, st.BlockedUntil, st.BlockCode = 0, time.Time{}, ""
+				c.writeState(st)
+			}
 			return body, nil
 		case code == http.StatusNotFound:
 			return nil, errNotFound
 		case code == http.StatusTooManyRequests || code == http.StatusForbidden:
 			if attempt >= c.cfg.MaxRetries {
-				st.BlockedUntil = time.Now().Add(c.cfg.BlockCooldown)
+				st.BlockedUntil = time.Now().Add(c.cooldown(st.BlockLevel))
+				st.BlockLevel++
 				st.BlockCode = BlockCode(string(body))
 				c.writeState(st)
 				return nil, &BlockedError{Until: st.BlockedUntil, Code: st.BlockCode}
