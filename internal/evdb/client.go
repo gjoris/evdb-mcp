@@ -325,7 +325,7 @@ func (c *Client) Specs(ctx context.Context, ref string, raw bool) (*Specs, error
 		_ = os.Remove(c.metaPath(id))
 	}
 	if body == nil && ferr != nil && !errors.Is(ferr, errNotFound) && !c.cfg.NoWayback && !c.cfg.Offline {
-		wb, wm, werr := c.waybackCar(ctx, id, slug, "")
+		wb, wm, werr := c.waybackCar(ctx, id, slug)
 		if werr != nil {
 			return nil, fmt.Errorf("%w; Wayback fallback failed too: %v", ferr, werr)
 		}

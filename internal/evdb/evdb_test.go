@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -323,56 +322,6 @@ func TestWaybackFallbackWhenBlocked(t *testing.T) {
 	s2, err := c.Specs(context.Background(), "1718", false)
 	if err != nil || s2.Source != "wayback" || s2.SourceNote != "" {
 		t.Errorf("cached wayback = %+v, %v", s2, err)
-	}
-}
-
-func TestPrefill(t *testing.T) {
-	idx := read(t, "index_sample.html")
-	car1718, leaf := read(t, "car_1718.html"), read(t, "car_1106.html")
-	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/":
-			_, _ = w.Write([]byte(idx))
-		case r.URL.Path == "/cdx/search/cdx":
-			_, _ = fmt.Fprint(w, `[["original","timestamp"],
-				["https://ev-database.org/car/1718/Hyundai-IONIQ-6-Long-Range-2WD","20250101000000"],
-				["https://ev-database.org/car/1718/Hyundai-IONIQ-6-Long-Range-2WD","20261031024049"],
-				["https://ev-database.org/car/1106/Nissan-Leaf-old-slug","20260101000000"],
-				["https://ev-database.org/car/1910/Volvo-EX30-Single-Motor-ER","20260601000000"]]`)
-		case strings.HasPrefix(r.URL.Path, "/web/20261031024049id_/"):
-			_, _ = w.Write([]byte(car1718))
-		case strings.HasPrefix(r.URL.Path, "/web/20260101000000id_/") && strings.HasSuffix(r.URL.Path, "Nissan-Leaf-old-slug"):
-			_, _ = w.Write([]byte(leaf))
-		case strings.HasPrefix(r.URL.Path, "/web/"):
-			_, _ = w.Write([]byte("<html>archived error page</html>"))
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	var lines []string
-	res, err := c.Prefill(context.Background(), "2025", 0, func(i, n int, e IndexEntry, st string) {
-		lines = append(lines, fmt.Sprintf("%d %s", e.ID, st))
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Fetched != 2 || res.Failed != 1 || res.Total != len(lines) || res.NoSnapshot != res.Total-3 {
-		t.Errorf("result = %+v\n%s", res, strings.Join(lines, "\n"))
-	}
-	// Offline now: prefilled pages are served from cache with their source.
-	c.cfg.Offline = true
-	s, err := c.Specs(context.Background(), "1106", false)
-	if err != nil || s.Source != "wayback" || s.WaybackSnapshot != "20260101000000" {
-		t.Fatalf("prefilled leaf = %+v, %v", s, err)
-	}
-	if b, _ := os.ReadFile(c.cfg.CacheDir + "/car/1106.html.slug"); string(b) != "Nissan-LEAF-40-kWh" {
-		t.Errorf("slug file = %q, want index slug", b)
-	}
-	// A second run skips what is cached.
-	c.cfg.Offline = false
-	res2, _ := c.Prefill(context.Background(), "2025", 0, func(int, int, IndexEntry, string) {})
-	if res2.Cached != 2 || res2.Fetched != 0 {
-		t.Errorf("second run = %+v", res2)
 	}
 }
 

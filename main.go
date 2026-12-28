@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -49,9 +48,6 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if len(os.Args) > 1 && os.Args[1] == "prefill" {
-		os.Exit(prefill(ctx, client, os.Args[2:]))
-	}
 	if err := newServer(client).Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
@@ -196,28 +192,4 @@ func markdown(rows []compareRow) string {
 	}
 	b.WriteString("\n† = no longer for sale. Winter = -10 °C with heating (EV Database estimate).\n")
 	return b.String()
-}
-
-// prefill fills the cache from the Wayback Machine (for use while the live
-// site blocks us). Progress goes to stderr.
-func prefill(ctx context.Context, c *evdb.Client, args []string) int {
-	fs := flag.NewFlagSet("prefill", flag.ContinueOnError)
-	from := fs.String("from", "2025", "only use Wayback captures from this year on")
-	limit := fs.Int("limit", 0, "stop after this many models (0 = all)")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	start := time.Now()
-	res, err := c.Prefill(ctx, *from, *limit, func(i, n int, e evdb.IndexEntry, status string) {
-		if status != "cached" {
-			log.Printf("[%d/%d] %d %s: %s", i, n, e.ID, e.Title, status)
-		}
-	})
-	log.Printf("done in %s: total %d, already cached %d, fetched %d, no snapshot %d, failed %d",
-		time.Since(start).Round(time.Second), res.Total, res.Cached, res.Fetched, res.NoSnapshot, res.Failed)
-	if err != nil {
-		log.Print(err)
-		return 1
-	}
-	return 0
 }

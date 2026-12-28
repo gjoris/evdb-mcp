@@ -44,17 +44,8 @@ backoff. Results then carry `source: "wayback"` and `wayback_snapshot`
 live site takes over again soon after a block is lifted; until then the copy is
 served as `stale`.
 
-To fill the whole cache while the live site is blocked (one CDX query, then one
-request per model; ~1,500 models take about two hours):
-
-```bash
-evdb-mcp prefill              # all models, current ones first
-evdb-mcp prefill -limit 50    # just the first 50
-evdb-mcp prefill -from 2026   # only captures from 2026 on
-```
-
-It skips models that are already cached and stops after 10 failures in a row.
-Models without an archived capture since `-from` (about 70) stay uncached.
+This happens only on demand, one page per uncached model that is actually
+requested; there is no bulk download.
 
 Environment: `EVDB_NO_WAYBACK=1` (disable fallback), `EVDB_CACHE_DIR`, `EVDB_MIN_INTERVAL` (Go duration, floor 3s),
 `EVDB_BLOCK_COOLDOWN` (default `30m`), `EVDB_OFFLINE=1` (cache only).
