@@ -49,6 +49,10 @@ func (w *world) handler(rw http.ResponseWriter, r *http.Request) {
 			http.NotFound(rw, r)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "ev-database.org/") {
+			_, _ = rw.Write([]byte(fixture("index_sample.html")))
+			return
+		}
 		i := strings.Index(r.URL.Path, "/car/")
 		if f, ok := pages[r.URL.Path[i:]]; ok && i >= 0 {
 			_, _ = rw.Write([]byte(fixture(f)))
