@@ -1,5 +1,12 @@
 # evdb-mcp
 
+[![ci](https://github.com/gjoris/evdb-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gjoris/evdb-mcp/actions/workflows/ci.yml?query=branch%3Amain)
+[![release workflow](https://github.com/gjoris/evdb-mcp/actions/workflows/release.yml/badge.svg)](https://github.com/gjoris/evdb-mcp/actions/workflows/release.yml)
+[![latest release](https://img.shields.io/github/v/release/gjoris/evdb-mcp)](https://github.com/gjoris/evdb-mcp/releases/latest)
+[![coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)](https://github.com/gjoris/evdb-mcp/blob/main/scripts/coverage.sh)
+[![Go version](https://img.shields.io/github/go-mod/go-version/gjoris/evdb-mcp)](https://github.com/gjoris/evdb-mcp/blob/main/go.mod)
+[![license: MIT](https://img.shields.io/github/license/gjoris/evdb-mcp)](https://github.com/gjoris/evdb-mcp/blob/main/LICENSE)
+
 Read-only MCP server (stdio) for [EV Database](https://ev-database.org): realistic
 range (winter/summer, city/highway/combined), WLTP, battery, charging, towing and
 heat pump per model, including discontinued model years.
