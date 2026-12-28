@@ -34,7 +34,29 @@ after ~20 fast requests; the block can last a long time).
   refresh fails, the expired copy is returned with `stale: true`.
 - Error pages are never cached.
 
-Environment: `EVDB_CACHE_DIR`, `EVDB_MIN_INTERVAL` (Go duration, floor 3s),
+## Wayback Machine fallback
+
+If the live site fails (block, timeout, 5xx) and no cached copy exists,
+`get_specs` fetches the newest archived copy from the Wayback Machine
+(`web.archive.org/web/2id_/<car url>`), with its own throttle (4 s) and
+backoff. Results then carry `source: "wayback"` and `wayback_snapshot`
+(`YYYYMMDDhhmmss`). Archived copies count as fresh for 7 days instead of 30, so the
+live site takes over again soon after a block is lifted; until then the copy is
+served as `stale`.
+
+To fill the whole cache while the live site is blocked (one CDX query, then one
+request per model; ~1,500 models take about two hours):
+
+```bash
+evdb-mcp prefill              # all models, current ones first
+evdb-mcp prefill -limit 50    # just the first 50
+evdb-mcp prefill -from 2026   # only captures from 2026 on
+```
+
+It skips models that are already cached and stops after 10 failures in a row.
+Models without an archived capture since `-from` (about 70) stay uncached.
+
+Environment: `EVDB_NO_WAYBACK=1` (disable fallback), `EVDB_CACHE_DIR`, `EVDB_MIN_INTERVAL` (Go duration, floor 3s),
 `EVDB_BLOCK_COOLDOWN` (default `30m`), `EVDB_OFFLINE=1` (cache only).
 
 To lift the cooldown early, delete `blocked_until` from `~/.cache/evdb-mcp/state.json`.
