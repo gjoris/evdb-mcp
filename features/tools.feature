@@ -60,3 +60,12 @@ Feature: EV Database tools over MCP
     When I call "get_specs" with {"car": "1718/Hyundai-IONIQ-6-Long-Range-2WD"}
     Then the result field "source" is "wayback"
     And the result field "wltp_range_km" is 614
+
+  Scenario: An empty query finds nothing
+    When I call "find_model" with {"query": ""}
+    Then the result field "results" is []
+
+  Scenario: find_model reports a missing index
+    Given the EV Database site blocks every request
+    When I call "find_model" with {"query": "ioniq"}
+    Then the result is an error containing "loading model index"
